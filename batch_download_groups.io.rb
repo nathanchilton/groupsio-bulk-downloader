@@ -11,8 +11,9 @@ REPLACE_JPEG_WITH_JPG = true
 CAPITIALIZE_FILE_EXTENSIONS = true
 
 def normalize_file_extension(extension)
-  extension = ".jpg" if extension == ".jpeg" && REPLACE_JPEG_WITH_JPG
+  extension = ".jpg" if extension.downcase == ".jpeg" && REPLACE_JPEG_WITH_JPG
   extension = extension.upcase if CAPITIALIZE_FILE_EXTENSIONS
+  extension
 end
 
 def sanitize_filename(filename)
@@ -68,7 +69,7 @@ def ensure_unique_filename(filename)
     index = 2
 
     filename = "#{basename}-#{index}#{extension}"
-    if File.exist?(filename)
+    while File.exist?(filename)
       index += 1
       filename = "#{basename}-#{index}#{extension}"
     end
@@ -107,7 +108,7 @@ def download_file(href, filename)
         # Use a capital "I" on macOS and a lowercase "i" on Linux
         # Windows users should probably set FIX_MISSING_FILENAMES to false
         arguments = /darwin/.match?(RUBY_PLATFORM) ? "-Ib" : "-ib"
-        extension = "." + `file #{arguments} "#{filename}"`.delete("\n").match(%r{/(\w+);})[1]
+        extension = "." + IO.popen(["file", arguments, filename], &:read).delete("\n").match(%r{/(\w+);})[1]
         puts "\t\tExtension from mimetype:\t#{extension}"
         extension = normalize_file_extension(extension)
         binding.pry unless extension.downcase.match? /\.(jpe?g|png|gif)/
@@ -153,6 +154,7 @@ To download all photos for a group, specify the group ID number or the name:
   $ bundle exec ruby batch_download_groups.io.rb w6ek    
 
 "
+  exit(0)
 end
 
 unless group
