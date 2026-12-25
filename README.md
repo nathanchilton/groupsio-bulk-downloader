@@ -11,7 +11,7 @@ I invested few hours of work and I was then able to kick off the script and watc
 ## Usage:
 Username and password are supplied by adding them to a .env file.
 
-An example .env file is included.  Simply copy .env.dist to .env and add your username and password on the appropriate lines.
+An example .env file is included.  Simply copy env.dist to .env and add your username and password on the appropriate lines.
 
 To install necessary Ruby gems: (these commands may need to be run with sudo)
   $ gem install bundler

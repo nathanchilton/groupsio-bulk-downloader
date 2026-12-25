@@ -5,8 +5,8 @@ require "json"
 require "pry"
 
 class GroupsIO
-  def initialize(username, password)
-    @base_url = "https://groups.io/api/"
+  def initialize(username, password, base_url: "https://groups.io/api/")
+    @base_url = base_url
     login(username, password)
   end
 
@@ -17,12 +17,14 @@ class GroupsIO
     parameter_array << ["password", password]
     parameter_array << %w[api_key nonce]
 
-    route += "?" + URI.encode_www_form(parameter_array)
-
+    # credentials go in the body, because URLs tend to end up in server logs
     url = @base_url + route
-    response = RestRequest.new.http_post(url)
+    request = RestRequest.new(content_type: "application/x-www-form-urlencoded")
+    response = request.http_post(url, body: URI.encode_www_form(parameter_array))
     unless response.code == "200"
-      raise "Authentication failed.\n\tCode:\t#{response.code}\n\tBody:\t#{response.body}"
+      # only report the error type: the rest of the body might echo what was sent
+      type = response.body.to_s[/"type"\s*:\s*"(\w+)"/, 1]
+      raise "Authentication failed.\n\tCode:\t#{response.code}\n\tError:\t#{type || "unknown"}"
     end
 
     all_cookies = response.get_fields("set-cookie")
