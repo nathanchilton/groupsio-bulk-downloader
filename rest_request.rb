@@ -16,7 +16,7 @@ class RestRequest
     url = URI(path)
 
     http = Net::HTTP.new(url.host, url.port)
-    http.use_ssl = true
+    http.use_ssl = url.scheme == "https"
     http.verify_mode = OpenSSL::SSL::VERIFY_PEER
 
     case verb

@@ -1,0 +1,3 @@
+# holds your Groups.io password
+.env
+.env.*
