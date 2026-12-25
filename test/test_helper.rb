@@ -45,6 +45,9 @@ class FakeServer
     socket.write(route ? route.call(@requests.last) : FakeServer.response("", status: "404 Not Found"))
   rescue SystemCallError, IOError
     # the client hung up early
+  rescue StandardError => e
+    # a broken route must not stop the server, which would leave the test waiting
+    warn "FakeServer: #{e.class}: #{e.message}"
   ensure
     socket.close
   end

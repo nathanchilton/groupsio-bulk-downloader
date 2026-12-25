@@ -3,7 +3,6 @@
 require "open-uri"
 require "fileutils"
 require_relative "./groups_io.rb"
-require "pry-nav"
 
 FIX_MISSING_FILENAMES = true
 REPLACE_JPEG_WITH_JPG = true
@@ -22,7 +21,6 @@ def sanitize_filename(filename)
 
   # If the "extension" includes things like spaces or parenthesis, then it really isn't an extension, is it?
   if /[ \(\)]+/.match?(extension)
-    binding.pry
     extension = ""
   end
 
@@ -52,10 +50,9 @@ def sanitize_filename(filename)
 
   unless extension.downcase.match? /\.(jpe?g|png|gif|bmp)/
     unless extension.empty?
-      puts "\nWTF?  Unknown Extension:
+      puts "\nUnknown extension, keeping the name as it is:
 Filename:\t#{sanitized_version}
 Extension:\t'#{extension}'\n"
-      binding.pry
     end
   end
 
@@ -89,7 +86,26 @@ def ensure_unique_filename(filename)
   filename
 end
 
-def download_file(href, filename)
+# Downloads href in full to path, raising if the transfer fails or is cut short
+def save_download(href, path)
+  uri = URI(href.to_s)
+  raise "Not a web address" unless uri.is_a?(URI::HTTP)
+
+  # ask for the bytes unencoded, so that Content-Length can be checked
+  uri.open("Accept-Encoding" => "identity") do |image|
+    encoding = image.content_encoding
+    raise "Unexpected content encoding: #{encoding.join(", ")}" unless (encoding - ["identity"]).empty?
+
+    written = File.open(path, "wb") { |file| IO.copy_stream(image, file) }
+    expected = image.meta["content-length"]
+    if expected && !image.meta["transfer-encoding"] && written != expected.to_i
+      raise "Incomplete download: got #{written} of #{expected} bytes"
+    end
+  end
+end
+
+def download_file(href, filename, problems = [])
+  title = filename
   extension = File.extname(filename)
 
   if extension.downcase == ".part"
@@ -103,12 +119,7 @@ def download_file(href, filename)
 
     filename = sanitize_filename(filename)
 
-    # URI(...).open only fetches URLs; Kernel#open would also read local files or run commands
-    URI(href).open do |image|
-      File.open(PARTIAL_DOWNLOAD, "wb") do |file|
-        file.write(image.read)
-      end
-    end
+    save_download(href, PARTIAL_DOWNLOAD)
 
     if extension.empty? && FIX_MISSING_FILENAMES
 
@@ -120,49 +131,73 @@ def download_file(href, filename)
         extension = "." + IO.popen(["file", arguments, PARTIAL_DOWNLOAD], &:read).delete("\n").match(%r{/(\w+);})[1]
         puts "\t\tExtension from mimetype:\t#{extension}"
         extension = normalize_file_extension(extension)
-        binding.pry unless extension.downcase.match? /\.(jpe?g|png|gif)/
+        puts "\t\tNot a known image type: #{extension}" unless extension.downcase.match?(/\.(jpe?g|png|gif|bmp)/)
 
         filename += extension
       rescue => e
-        puts "An error has occurred:\n#{e.message}\n#{e.backtrace}\n"
-        binding.pry
+        problems << "#{title}: saved without a file extension (#{e.message})"
+        puts "\t\t#{problems.last}"
+        extension = ""
       end
     end
 
     # only now is the final name known, so this is where clashes have to be checked
     File.rename(PARTIAL_DOWNLOAD, ensure_unique_filename(filename))
   end
+ensure
+  File.delete(PARTIAL_DOWNLOAD) if File.exist?(PARTIAL_DOWNLOAD)
 end
 
+# Returns a description of everything that could not be downloaded
 def download_group(gio, group)
+  problems = []
   group_id = group["group_id"]
   group_directory = safe_directory_name(group["group_name"])
   FileUtils.mkdir_p group_directory
 
   # the block form of chdir always restores the previous directory
   Dir.chdir group_directory do
-    gio.get_albums(group_id).each do |album|
+    list_items("Album list", problems) { gio.get_albums(group_id) }.each do |album|
       puts "\nDownloading photos for album: #{album["title"]}"
-      download_album(gio, group_id, album)
+      download_album(gio, group_id, album, problems)
     end
   end
+
+  problems
 end
 
-def download_album(gio, group_id, album)
+# Runs a listing call, falling back to whatever was listed before it failed
+def list_items(label, problems)
+  yield
+rescue GroupsIO::ListingError => e
+  problems << "#{label}: #{e.message}"
+  puts "\t#{problems.last}"
+  e.items
+end
+
+def download_album(gio, group_id, album, problems)
   # create directory for album
   directory = safe_directory_name(album["title"])
   FileUtils.mkdir_p directory
 
   Dir.chdir directory do
     # get a list of photos for that album
-    photos = gio.get_photos(group_id, album["id"])
+    photos = list_items("Album #{album["title"]}", problems) { gio.get_photos(group_id, album["id"]) }
 
     # download each of the photos
     photos.each do |photo|
       puts "\t#{photo["name"]}"
-      download_file(photo["download_url"], photo["name"])
+      begin
+        download_file(photo["download_url"], photo["name"].to_s, problems)
+      rescue StandardError => e
+        problems << "#{album["title"]} / #{photo["name"]}: #{e.message}"
+        puts "\t\tFailed: #{e.message}"
+      end
     end
   end
+rescue StandardError => e
+  problems << "Album #{album["title"]}: #{e.message}"
+  puts "\t#{problems.last}"
 end
 
 def main
@@ -208,7 +243,12 @@ To download all photos for a group, specify the group ID number or the name:
     exit(-1)
   end
 
-  download_group(gio, group)
+  problems = download_group(gio, group)
+  return if problems.empty?
+
+  puts "\n#{problems.size} problem(s):"
+  problems.each { |problem| puts "  #{problem}" }
+  exit(1)
 end
 
 main if $PROGRAM_NAME == __FILE__
