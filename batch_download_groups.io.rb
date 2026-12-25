@@ -2,6 +2,7 @@
 
 require "open-uri"
 require "fileutils"
+require "json"
 require_relative "./groups_io.rb"
 
 FIX_MISSING_FILENAMES = true
@@ -9,6 +10,42 @@ REPLACE_JPEG_WITH_JPG = true
 CAPITIALIZE_FILE_EXTENSIONS = true
 # Downloads are written here first, then renamed once their final name is known
 PARTIAL_DOWNLOAD = ".gio-download.part"
+# Records, in each album directory, which file holds which photo ID
+MANIFEST = ".gio-manifest.json"
+
+class Manifest
+  def initialize(path = MANIFEST)
+    @path = path
+    @files = load
+  end
+
+  def file_for(id)
+    @files[id.to_s]
+  end
+
+  # true if this file is already recorded as holding some photo
+  def claimed?(filename)
+    @files.values.any? { |other| File.exist?(other) && File.identical?(other, filename) }
+  end
+
+  def record(id, filename)
+    @files[id.to_s] = filename
+    File.write("#{@path}.part", JSON.pretty_generate(@files))
+    File.rename("#{@path}.part", @path)
+  end
+
+  private
+
+  def load
+    return {} unless File.exist?(@path)
+
+    # only plain names in this directory are trusted
+    JSON.parse(File.read(@path, encoding: Encoding::UTF_8)).to_h.select { |_, name| name.is_a?(String) && File.basename(name) == name }
+  rescue JSON::ParserError, TypeError, NoMethodError
+    puts "\tCould not read #{@path}, starting a new one"
+    {}
+  end
+end
 
 def normalize_file_extension(extension)
   extension = ".jpg" if extension.downcase == ".jpeg" && REPLACE_JPEG_WITH_JPG
@@ -67,23 +104,61 @@ def safe_directory_name(title)
   ["", ".", ".."].include?(name) ? "untitled" : name
 end
 
+def numbered_filename(filename, index)
+  extension = File.extname(filename)
+  basename = filename.sub(extension, "")
+  "#{basename}-#{index}#{extension}"
+end
+
 def ensure_unique_filename(filename)
   if File.exist?(filename)
     puts "\tFile already exists: #{filename}"
-    extension = File.extname(filename)
-    basename = filename.sub(extension, "")
+    original = filename
     index = 2
 
-    filename = "#{basename}-#{index}#{extension}"
+    filename = numbered_filename(original, index)
     while File.exist?(filename)
       index += 1
-      filename = "#{basename}-#{index}#{extension}"
+      filename = numbered_filename(original, index)
     end
 
     puts "\tGenerated unique filename: #{filename}\n"
   end
 
   filename
+end
+
+# Files in this directory which could be an earlier download of a photo with this
+# (sanitized) name: the name itself or a numbered copy, plus any detected extension
+def earlier_downloads(filename, manifest)
+  names = [filename]
+  if File.extname(filename).empty?
+    names += %w[.jpg .png .gif .bmp .webp .tiff .heic].map { |ext| filename + normalize_file_extension(ext) }
+  end
+
+  patterns = names.map do |name|
+    extension = File.extname(name)
+    /\A#{Regexp.escape(name.sub(extension, ""))}(?:-(\d+))?#{Regexp.escape(extension)}\z/
+  end
+
+  # read names as UTF-8 whatever the locale says
+  matches = Dir.children(".", encoding: Encoding::UTF_8).select(&:valid_encoding?).map do |child|
+    match = patterns.lazy.map { |pattern| pattern.match(child) }.find(&:itself)
+    [match[1].to_i, child] if match && File.file?(child) && !manifest.claimed?(child)
+  end
+
+  matches.compact.sort.map(&:last)
+end
+
+# Asks how big a download is without reading it, or nil if the server does not say
+def remote_size(href)
+  uri = URI(href.to_s)
+  return unless uri.is_a?(URI::HTTP)
+
+  catch(:size) do
+    uri.open("Accept-Encoding" => "identity", :content_length_proc => ->(length) { throw :size, length })
+    nil
+  end
 end
 
 # Downloads href in full to path, raising if the transfer fails or is cut short
@@ -104,8 +179,14 @@ def save_download(href, path)
   end
 end
 
-def download_file(href, filename, problems = [])
+def download_file(href, filename, problems = [], id: nil, manifest: nil)
   title = filename
+  manifest = nil if id.nil?
+  recorded = manifest&.file_for(id)
+  if recorded && File.file?(recorded)
+    puts "\t\tAlready downloaded: #{recorded}"
+    return
+  end
   extension = File.extname(filename)
 
   if extension.downcase == ".part"
@@ -118,8 +199,25 @@ def download_file(href, filename, problems = [])
     end
 
     filename = sanitize_filename(filename)
+    filename = "photo-#{id || "unknown"}" if ["", ".", ".."].include?(filename) || filename.casecmp?(MANIFEST)
+
+    # Before the manifest existed, files could only be told apart by name and size
+    candidates = manifest ? earlier_downloads(filename, manifest) : []
+    size = remote_size(href) unless candidates.empty?
+    if size && (found = candidates.find { |name| File.size(name) == size })
+      puts "\t\tAlready downloaded: #{found}"
+      manifest.record(id, found)
+      return
+    end
 
     save_download(href, PARTIAL_DOWNLOAD)
+
+    # if the server gave no size, the contents have to be compared instead
+    if (found = candidates.find { |name| FileUtils.identical?(name, PARTIAL_DOWNLOAD) })
+      puts "\t\tAlready downloaded: #{found}"
+      manifest.record(id, found)
+      return
+    end
 
     if extension.empty? && FIX_MISSING_FILENAMES
 
@@ -142,7 +240,10 @@ def download_file(href, filename, problems = [])
     end
 
     # only now is the final name known, so this is where clashes have to be checked
-    File.rename(PARTIAL_DOWNLOAD, ensure_unique_filename(filename))
+    # a file recorded for this photo but since removed gets its old name back
+    filename = recorded && !File.exist?(recorded) ? recorded : ensure_unique_filename(filename)
+    File.rename(PARTIAL_DOWNLOAD, filename)
+    manifest&.record(id, filename)
   end
 ensure
   File.delete(PARTIAL_DOWNLOAD) if File.exist?(PARTIAL_DOWNLOAD)
@@ -184,11 +285,13 @@ def download_album(gio, group_id, album, problems)
     # get a list of photos for that album
     photos = list_items("Album #{album["title"]}", problems) { gio.get_photos(group_id, album["id"]) }
 
+    manifest = Manifest.new
+
     # download each of the photos
     photos.each do |photo|
       puts "\t#{photo["name"]}"
       begin
-        download_file(photo["download_url"], photo["name"].to_s, problems)
+        download_file(photo["download_url"], photo["name"].to_s, problems, id: photo["id"], manifest: manifest)
       rescue StandardError => e
         problems << "#{album["title"]} / #{photo["name"]}: #{e.message}"
         puts "\t\tFailed: #{e.message}"
