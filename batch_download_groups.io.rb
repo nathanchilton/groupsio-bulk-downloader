@@ -62,6 +62,14 @@ Extension:\t'#{extension}'\n"
   sanitized_version + extension
 end
 
+# Group and album titles become a single directory name. Titles that were already
+# safe are kept as they are, so that earlier downloads still match.
+def safe_directory_name(title)
+  name = title.to_s.delete("\0").tr("/", "-")
+  name = name.tr(File::ALT_SEPARATOR, "-") if File::ALT_SEPARATOR
+  ["", ".", ".."].include?(name) ? "untitled" : name
+end
+
 def ensure_unique_filename(filename)
   if File.exist?(filename)
     puts "\tFile already exists: #{filename}"
@@ -126,6 +134,37 @@ def download_file(href, filename)
   end
 end
 
+def download_group(gio, group)
+  group_id = group["group_id"]
+  group_directory = safe_directory_name(group["group_name"])
+  FileUtils.mkdir_p group_directory
+
+  # the block form of chdir always restores the previous directory
+  Dir.chdir group_directory do
+    gio.get_albums(group_id).each do |album|
+      puts "\nDownloading photos for album: #{album["title"]}"
+      download_album(gio, group_id, album)
+    end
+  end
+end
+
+def download_album(gio, group_id, album)
+  # create directory for album
+  directory = safe_directory_name(album["title"])
+  FileUtils.mkdir_p directory
+
+  Dir.chdir directory do
+    # get a list of photos for that album
+    photos = gio.get_photos(group_id, album["id"])
+
+    # download each of the photos
+    photos.each do |photo|
+      puts "\t#{photo["name"]}"
+      download_file(photo["download_url"], photo["name"])
+    end
+  end
+end
+
 def main
   require "dotenv/load"
 
@@ -169,34 +208,7 @@ To download all photos for a group, specify the group ID number or the name:
     exit(-1)
   end
 
-  group_id = group["group_id"]
-
-  FileUtils.mkdir_p group["group_name"]
-  Dir.chdir group["group_name"]
-
-  albums = gio.get_albums(group_id)
-  albums.each do |album|
-
-    puts "\nDownloading photos for album: #{album["title"]}"
-
-    # create directory for album
-    FileUtils.mkdir_p album["title"]
-
-    # change working directory to new album directory
-    Dir.chdir album["title"]
-
-    # get a list of photos for that album
-    photos = gio.get_photos(group_id, album["id"])
-
-    # download each of the photos
-    photos.each do |photo|
-      puts "\t#{photo["name"]}"
-      download_file(photo["download_url"], photo["name"])
-    end
-
-    # change back to parent directory
-    Dir.chdir ".."
-  end
+  download_group(gio, group)
 end
 
 main if $PROGRAM_NAME == __FILE__
