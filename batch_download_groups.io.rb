@@ -4,7 +4,6 @@ require "open-uri"
 require "fileutils"
 require_relative "./groups_io.rb"
 require "pry-nav"
-require 'dotenv/load'
 
 FIX_MISSING_FILENAMES = true
 REPLACE_JPEG_WITH_JPG = true
@@ -95,7 +94,8 @@ def download_file(href, filename)
     filename = sanitize_filename(filename)
     filename = ensure_unique_filename(filename)
 
-    open(href) do |image|
+    # URI(...).open only fetches URLs; Kernel#open would also read local files or run commands
+    URI(href).open do |image|
       File.open(filename, "wb") do |file|
         file.write(image.read)
       end
@@ -122,24 +122,27 @@ def download_file(href, filename)
   end
 end
 
-gio_username = ENV["GIO_USERNAME"]
-gio_password = ENV["GIO_PASSWORD"]
+def main
+  require "dotenv/load"
 
-gio = GroupsIO.new(gio_username, gio_password)
-group = {}
+  gio_username = ENV["GIO_USERNAME"]
+  gio_password = ENV["GIO_PASSWORD"]
 
-case ARGV[0]
-when "list"
-  puts "ID\tName"
-  puts "-----\t----"
-  puts gio.subscriptions.map {|subscription| "#{subscription['group_id']}\t#{subscription['group_name']}"}.join("\n")
-  exit(0)
-when /^\d+$/
-  group = gio.subscriptions.find { |subscription| subscription["group_id"] == ARGV[0].to_i }
-when /\w+/
-  group = gio.subscriptions.find { |subscription| subscription["group_name"] == ARGV[0] }
-else
-  puts "Usage: 
+  gio = GroupsIO.new(gio_username, gio_password)
+  group = {}
+
+  case ARGV[0]
+  when "list"
+    puts "ID\tName"
+    puts "-----\t----"
+    puts gio.subscriptions.map {|subscription| "#{subscription['group_id']}\t#{subscription['group_name']}"}.join("\n")
+    exit(0)
+  when /^\d+$/
+    group = gio.subscriptions.find { |subscription| subscription["group_id"] == ARGV[0].to_i }
+  when /\w+/
+    group = gio.subscriptions.find { |subscription| subscription["group_name"] == ARGV[0] }
+  else
+    puts "Usage: 
 Username and password are supplied by adding them to a .env file.
 
 To install necessary Ruby gems: (these commands may need to be run with sudo)
@@ -154,39 +157,42 @@ To download all photos for a group, specify the group ID number or the name:
   $ bundle exec ruby batch_download_groups.io.rb w6ek    
 
 "
-  exit(0)
-end
-
-unless group
-  puts "Group not found in subscription list: #{ARGV[0]}"
-  exit(-1)
-end
-
-group_id = group["group_id"]
-
-FileUtils.mkdir_p group["group_name"]
-Dir.chdir group["group_name"]
-
-albums = gio.get_albums(group_id)
-albums.each do |album|
-
-  puts "\nDownloading photos for album: #{album["title"]}"
-
-  # create directory for album
-  FileUtils.mkdir_p album["title"]
-
-  # change working directory to new album directory
-  Dir.chdir album["title"]
-
-  # get a list of photos for that album
-  photos = gio.get_photos(group_id, album["id"])
-
-  # download each of the photos
-  photos.each do |photo|
-    puts "\t#{photo["name"]}"
-    download_file(photo["download_url"], photo["name"])
+    exit(0)
   end
 
-  # change back to parent directory
-  Dir.chdir ".."
+  unless group
+    puts "Group not found in subscription list: #{ARGV[0]}"
+    exit(-1)
+  end
+
+  group_id = group["group_id"]
+
+  FileUtils.mkdir_p group["group_name"]
+  Dir.chdir group["group_name"]
+
+  albums = gio.get_albums(group_id)
+  albums.each do |album|
+
+    puts "\nDownloading photos for album: #{album["title"]}"
+
+    # create directory for album
+    FileUtils.mkdir_p album["title"]
+
+    # change working directory to new album directory
+    Dir.chdir album["title"]
+
+    # get a list of photos for that album
+    photos = gio.get_photos(group_id, album["id"])
+
+    # download each of the photos
+    photos.each do |photo|
+      puts "\t#{photo["name"]}"
+      download_file(photo["download_url"], photo["name"])
+    end
+
+    # change back to parent directory
+    Dir.chdir ".."
+  end
 end
+
+main if $PROGRAM_NAME == __FILE__
