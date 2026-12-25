@@ -31,3 +31,18 @@ class DownloadTest < DownloaderTest
     refute File.exist?("pwned")
   end
 end
+
+class DuplicateNameTest < DownloaderTest
+  JPEG = "\xFF\xD8\xFF\xE0\x00\x10JFIF\x00\x01\x01\x00\x00\x01\x00\x01\x00\x00\xFF\xD9".b
+
+  def test_photos_without_an_extension_do_not_overwrite_each_other
+    quietly do
+      download_file(serve("/a", JPEG + "one"), "Picnic")
+      download_file(serve("/b", JPEG + "two"), "Picnic")
+    end
+
+    assert_equal ["Picnic-2.JPG", "Picnic.JPG"], files
+    assert_equal JPEG + "one", File.binread("Picnic.JPG")
+    assert_equal JPEG + "two", File.binread("Picnic-2.JPG")
+  end
+end

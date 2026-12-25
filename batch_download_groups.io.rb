@@ -8,6 +8,8 @@ require "pry-nav"
 FIX_MISSING_FILENAMES = true
 REPLACE_JPEG_WITH_JPG = true
 CAPITIALIZE_FILE_EXTENSIONS = true
+# Downloads are written here first, then renamed once their final name is known
+PARTIAL_DOWNLOAD = ".gio-download.part"
 
 def normalize_file_extension(extension)
   extension = ".jpg" if extension.downcase == ".jpeg" && REPLACE_JPEG_WITH_JPG
@@ -92,11 +94,10 @@ def download_file(href, filename)
     end
 
     filename = sanitize_filename(filename)
-    filename = ensure_unique_filename(filename)
 
     # URI(...).open only fetches URLs; Kernel#open would also read local files or run commands
     URI(href).open do |image|
-      File.open(filename, "wb") do |file|
+      File.open(PARTIAL_DOWNLOAD, "wb") do |file|
         file.write(image.read)
       end
     end
@@ -108,17 +109,20 @@ def download_file(href, filename)
         # Use a capital "I" on macOS and a lowercase "i" on Linux
         # Windows users should probably set FIX_MISSING_FILENAMES to false
         arguments = /darwin/.match?(RUBY_PLATFORM) ? "-Ib" : "-ib"
-        extension = "." + IO.popen(["file", arguments, filename], &:read).delete("\n").match(%r{/(\w+);})[1]
+        extension = "." + IO.popen(["file", arguments, PARTIAL_DOWNLOAD], &:read).delete("\n").match(%r{/(\w+);})[1]
         puts "\t\tExtension from mimetype:\t#{extension}"
         extension = normalize_file_extension(extension)
         binding.pry unless extension.downcase.match? /\.(jpe?g|png|gif)/
 
-        File.rename(filename, filename + extension)
+        filename += extension
       rescue => e
         puts "An error has occurred:\n#{e.message}\n#{e.backtrace}\n"
         binding.pry
       end
     end
+
+    # only now is the final name known, so this is where clashes have to be checked
+    File.rename(PARTIAL_DOWNLOAD, ensure_unique_filename(filename))
   end
 end
 
