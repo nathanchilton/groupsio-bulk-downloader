@@ -136,6 +136,9 @@ def earlier_downloads(filename, manifest)
     names += %w[.jpg .png .gif .bmp .webp .tiff .heic].map { |ext| filename + normalize_file_extension(ext) }
   end
 
+  # earlier versions kept ".JPEG" when the title did not spell it in lower case
+  names += names.grep(/\.jpg\z/i).map { |name| name.sub(/\.jpg\z/i, ".JPEG") } if REPLACE_JPEG_WITH_JPG
+
   patterns = names.map do |name|
     extension = File.extname(name)
     /\A#{Regexp.escape(name.sub(extension, ""))}(?:-(\d+))?#{Regexp.escape(extension)}\z/

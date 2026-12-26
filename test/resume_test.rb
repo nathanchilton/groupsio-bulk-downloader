@@ -130,6 +130,15 @@ class ResumeTest < DownloaderTest
     assert_equal 1, album.size
   end
 
+  def test_jpeg_files_from_an_earlier_version_are_recognised
+    existing "a.JPEG", "data"
+
+    assert_empty run_download(photo(1, "a.JPEG", "data"))
+
+    assert_equal ["a.JPEG"], album
+    assert_equal({ "1" => "a.JPEG" }, manifest)
+  end
+
   def test_a_damaged_manifest_is_rebuilt
     photos = [photo(1, "a.jpg", "one")]
     run_download(*photos)
