@@ -29,6 +29,8 @@ class Manifest
   end
 
   def record(id, filename)
+    # a file holds one photo: forget any removed photo that used to have this name
+    @files.delete_if { |_, other| File.exist?(other) && File.identical?(other, filename) }
     @files[id.to_s] = filename
     File.write("#{@path}.part", JSON.pretty_generate(@files))
     File.rename("#{@path}.part", @path)

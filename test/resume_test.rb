@@ -139,6 +139,19 @@ class ResumeTest < DownloaderTest
     assert_equal({ "1" => "a.JPEG" }, manifest)
   end
 
+  def test_a_new_photo_taking_a_deleted_files_name_does_not_hide_the_old_one
+    first = photo(1, "a.jpg", "one")
+    run_download(first)
+    File.delete("club/Album/a.JPG")
+
+    run_download(photo(2, "a.jpg", "two"), first)
+
+    assert_equal ["a-2.JPG", "a.JPG"], album
+    assert_equal "two", read("a.JPG")
+    assert_equal "one", read("a-2.JPG")
+    assert_equal({ "1" => "a-2.JPG", "2" => "a.JPG" }, manifest)
+  end
+
   def test_a_damaged_manifest_is_rebuilt
     photos = [photo(1, "a.jpg", "one")]
     run_download(*photos)
