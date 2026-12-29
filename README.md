@@ -11,7 +11,7 @@ I invested few hours of work and I was then able to kick off the script and watc
 ## Usage:
 Username and password are supplied by adding them to a .env file.
 
-An example .env file is included.  Simply copy .env.dist to .env and add your username and password on the appropriate lines.
+An example .env file is included.  Simply copy env.dist to .env and add your username and password on the appropriate lines.
 
 To install necessary Ruby gems: (these commands may need to be run with sudo)
   $ gem install bundler
@@ -23,3 +23,8 @@ To list available subscribed groups:
 To download all photos for a group, specify the group ID number or the name:
   $ bundle exec ruby batch_download_groups.io.rb 12345   
   $ bundle exec ruby batch_download_groups.io.rb w6ek    
+
+If a download is interrupted, or some photos fail (they are listed at the end), run the same command again from the same folder. Only missing photos are fetched. Each album folder keeps a `.gio-manifest.json` file recording which photos it has; files downloaded by earlier versions of this script are recognised by name and size.
+
+To run the tests (no Groups.io account needed):
+  $ bundle exec ruby -e 'Dir["./test/*_test.rb"].each { |f| require f }'
